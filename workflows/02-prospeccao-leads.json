@@ -1,0 +1,80 @@
+{
+  "name": "Genesis - Prospecção de Leads (Clínicas)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9 * * 1" }] }
+      },
+      "id": "agenda_semanal",
+      "name": "Toda segunda 9h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeCommand",
+        "command": "cd /workspace/prospeccao && node apify-google-maps.js --cidades=SP,RJ,BH --termos='harmonização facial,botox,estética avançada'"
+      },
+      "id": "scraping_maps",
+      "name": "Scraper Google Maps",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeCommand",
+        "command": "cd /workspace/prospeccao && node enriquece-instagram.js --input=/tmp/leads-maps.json --output=/tmp/leads-enriquecidos.json"
+      },
+      "id": "enriquecer_ig",
+      "name": "Enriquecer Instagram",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeCommand",
+        "command": "cd /workspace/prospeccao && node qualifica-claude.js --input=/tmp/leads-enriquecidos.json --output=/tmp/leads-qualificados.json"
+      },
+      "id": "qualificar_claude",
+      "name": "Qualificar com Claude",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeCommand",
+        "command": "cd /workspace/prospeccao && node gera-outreach.js --input=/tmp/leads-qualificados.json --min-score=70"
+      },
+      "id": "gerar_outreach",
+      "name": "Gerar Outreach",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "channel": "={{$env.SLACK_WEBHOOK_OPS}}",
+        "text": "=Prospecção semanal concluída. Resultados em /tmp/leads-prontos.csv"
+      },
+      "id": "notificar",
+      "name": "Notificar Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1340, 300]
+    }
+  ],
+  "connections": {
+    "Toda segunda 9h":          { "main": [[{ "node": "Scraper Google Maps", "type": "main", "index": 0 }]] },
+    "Scraper Google Maps":      { "main": [[{ "node": "Enriquecer Instagram", "type": "main", "index": 0 }]] },
+    "Enriquecer Instagram":     { "main": [[{ "node": "Qualificar com Claude", "type": "main", "index": 0 }]] },
+    "Qualificar com Claude":    { "main": [[{ "node": "Gerar Outreach", "type": "main", "index": 0 }]] },
+    "Gerar Outreach":           { "main": [[{ "node": "Notificar Slack", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "tags": ["genesis", "prospeccao"]
+}

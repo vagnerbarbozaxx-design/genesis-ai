@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #3a3a3a; }
+
+@layer components {
+  .btn-primary {
+    @apply bg-accent-500 hover:bg-accent-400 text-neutral-950 font-semibold px-4 py-2 rounded-lg transition;
+  }
+  .btn-ghost {
+    @apply text-neutral-300 hover:bg-bg-hover px-3 py-2 rounded-lg transition;
+  }
+  .card {
+    @apply bg-bg-card border border-bg-border rounded-xl p-5;
+  }
+  .input {
+    @apply bg-bg-card border border-bg-border rounded-lg px-3 py-2 text-neutral-100 focus:outline-none focus:border-accent-500 transition;
+  }
+  .tag {
+    @apply inline-flex items-center text-xs px-2 py-0.5 rounded bg-bg-hover text-neutral-300;
+  }
+}

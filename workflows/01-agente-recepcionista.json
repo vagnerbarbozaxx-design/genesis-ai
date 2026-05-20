@@ -1,0 +1,223 @@
+{
+  "name": "Genesis - Agente Recepcionista",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "genesis/mensagem-recebida",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook_entrada",
+      "name": "Webhook Mensagem Recebida",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "genesis-mensagem-recebida"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM clinicas WHERE id = $1 AND ativo = true LIMIT 1",
+        "options": { "queryReplacement": "={{$json[\"clinica_id\"]}}" }
+      },
+      "id": "buscar_clinica",
+      "name": "Buscar Clínica",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 200],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM leads WHERE id = $1 LIMIT 1",
+        "options": { "queryReplacement": "={{$json[\"lead_id\"]}}" }
+      },
+      "id": "buscar_lead",
+      "name": "Buscar Lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 400],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT direcao, conteudo, criado_em FROM conversas WHERE lead_id = $1 ORDER BY criado_em DESC LIMIT 20",
+        "options": { "queryReplacement": "={{$json[\"lead_id\"]}}" }
+      },
+      "id": "buscar_historico",
+      "name": "Histórico Conversa",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 600],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Monta payload completo para Claude: clinica + lead + historico\nconst webhook = $('Webhook Mensagem Recebida').first().json;\nconst clinica = $('Buscar Clínica').first().json;\nconst lead = $('Buscar Lead').first().json;\nconst historico = $('Histórico Conversa').all().reverse().map(i => ({ role: i.json.direcao === 'recebida' ? 'user' : 'assistant', content: i.json.conteudo }));\n\nhistorico.push({ role: 'user', content: webhook.mensagem });\n\n// Carrega prompt mestre + preenche variáveis\nconst fs = require('fs');\nconst guardrails = fs.readFileSync('/workflows/../prompts/seguranca-guardrails.md', 'utf-8');\nconst mestre = fs.readFileSync('/workflows/../prompts/recepcionista-master.md', 'utf-8');\n\nconst procs = (clinica.procedimentos || []).map(p => `${p.nome} (R$ ${p.preco_min}-${p.preco_max})`).join('; ');\nconst profs = (clinica.profissionais || []).map(p => p.nome || p).join(', ');\n\nconst system = (guardrails + '\\n\\n---\\n\\n' + mestre)\n  .replaceAll('{{NOME_CLINICA}}', clinica.nome || '')\n  .replaceAll('{{TIPO_CLINICA}}', clinica.tipo_clinica || 'estética')\n  .replaceAll('{{ENDERECO}}', clinica.endereco || '')\n  .replaceAll('{{NOME_RECEPCIONISTA}}', clinica.nome_recepcionista || 'Sofia')\n  .replaceAll('{{LISTA_PROCEDIMENTOS}}', procs)\n  .replaceAll('{{TABELA_PRECOS}}', procs)\n  .replaceAll('{{PROFISSIONAIS}}', profs)\n  .replaceAll('{{HORARIOS_FUNCIONAMENTO}}', JSON.stringify(clinica.horarios || {}))\n  .replaceAll('{{PAGAMENTOS}}', (clinica.formas_pagamento || []).join(', '))\n  .replaceAll('{{DIFERENCIAIS_CLINICA}}', (clinica.diferenciais || []).join(' | '))\n  .replaceAll('{{TELEFONE_EMERGENCIA}}', clinica.telefone_emergencia || '')\n  .replaceAll('{{NOME_PROFISSIONAL}}', (profs.split(',')[0] || 'a profissional'))\n  .replaceAll('{{PROMPT_OVERRIDES}}', JSON.stringify(clinica.prompt_overrides || {}, null, 2));\n\nreturn [{ json: { system, messages: historico, clinica, lead, webhook } }];"
+      },
+      "id": "montar_prompt",
+      "name": "Montar Prompt Claude",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.OPENROUTER_API_KEY}}" },
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "HTTP-Referer", "value": "https://genesisai.com.br" },
+            { "name": "X-Title", "value": "Genesis AI" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"deepseek/deepseek-v4-pro\",\n  \"max_tokens\": 1024,\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [{ \"role\": \"system\", \"content\": {{ JSON.stringify($json.system) }} }].concat({{ JSON.stringify($json.messages) }})\n}",
+        "options": {
+          "timeout": 25000,
+          "response": { "response": { "fullResponse": false } }
+        }
+      },
+      "id": "chamar_llm",
+      "name": "OpenRouter LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 400],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extrai JSON estruturado da resposta OpenRouter (formato OpenAI)\nconst resp = $input.first().json;\nconst texto = resp.choices?.[0]?.message?.content || '';\nconst limpo = texto.replace(/```json\\s*/g, '').replace(/```\\s*/g, '').trim();\nlet parsed;\ntry { parsed = JSON.parse(limpo); } catch {\n  const m = limpo.match(/\\{[\\s\\S]*\\}/);\n  parsed = m ? JSON.parse(m[0]) : null;\n}\nif (!parsed) throw new Error('json_invalido_do_llm');\n\nconst meta = {\n  input_tokens: resp.usage?.prompt_tokens,\n  output_tokens: resp.usage?.completion_tokens,\n  modelo: resp.model,\n};\n\nreturn [{ json: { ...parsed, _meta: meta } }];"
+      },
+      "id": "parsear_resposta",
+      "name": "Parsear JSON LLM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{$('Buscar Clínica').first().json.whatsapp_phone_id}}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.META_WHATSAPP_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": {{ JSON.stringify($('Buscar Lead').first().json.telefone.replace('+','')) }},\n  \"type\": \"text\",\n  \"text\": { \"body\": {{ JSON.stringify($json.mensagem_cliente) }} }\n}",
+        "options": {}
+      },
+      "id": "enviar_whatsapp",
+      "name": "Enviar WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversas (lead_id, clinica_id, canal, direcao, conteudo, metadados, enviado_por) VALUES ($1, $2, $3, 'enviada', $4, $5, 'agente')",
+        "options": { "queryReplacement": "={{$('Buscar Lead').first().json.id}},{{$('Buscar Clínica').first().json.id}},{{$('Webhook Mensagem Recebida').first().json.canal}},{{$json.mensagem_cliente}},{{JSON.stringify($json._meta)}}" }
+      },
+      "id": "salvar_mensagem_enviada",
+      "name": "Salvar Mensagem Enviada",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1340, 500],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads SET estado = COALESCE($2, estado), score_intencao = COALESCE($3, score_intencao), tags = COALESCE($4, tags), ultimo_contato = NOW() WHERE id = $1",
+        "options": { "queryReplacement": "={{$('Buscar Lead').first().json.id}},{{$json.estado_lead}},{{$json.score_intencao}},{{JSON.stringify($json.tags)}}" }
+      },
+      "id": "atualizar_lead",
+      "name": "Atualizar Lead",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1340, 700],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Itera nas acoes pra disparar branches: agendar / escalar / portfolio\nreturn $json.acoes || [];"
+      },
+      "id": "iterar_acoes",
+      "name": "Iterar Ações",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 900]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            { "outputKey": "agendar", "conditions": { "options": { "caseSensitive": true }, "combinator": "and", "conditions": [{ "leftValue": "={{$json.tipo}}", "rightValue": "agendar", "operator": { "type": "string", "operation": "equals" } }] } },
+            { "outputKey": "escalar", "conditions": { "options": { "caseSensitive": true }, "combinator": "and", "conditions": [{ "leftValue": "={{$json.tipo}}", "rightValue": "escalar_humano", "operator": { "type": "string", "operation": "equals" } }] } },
+            { "outputKey": "portfolio", "conditions": { "options": { "caseSensitive": true }, "combinator": "and", "conditions": [{ "leftValue": "={{$json.tipo}}", "rightValue": "enviar_portfolio", "operator": { "type": "string", "operation": "equals" } }] } }
+          ]
+        },
+        "options": {}
+      },
+      "id": "switch_acao",
+      "name": "Switch Tipo Ação",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1560, 900]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": true }"
+      },
+      "id": "responder_webhook",
+      "name": "Responder Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 100]
+    }
+  ],
+  "connections": {
+    "Webhook Mensagem Recebida": {
+      "main": [[
+        { "node": "Buscar Clínica", "type": "main", "index": 0 },
+        { "node": "Buscar Lead", "type": "main", "index": 0 },
+        { "node": "Histórico Conversa", "type": "main", "index": 0 },
+        { "node": "Responder Webhook", "type": "main", "index": 0 }
+      ]]
+    },
+    "Buscar Clínica":      { "main": [[{ "node": "Montar Prompt Claude", "type": "main", "index": 0 }]] },
+    "Buscar Lead":         { "main": [[{ "node": "Montar Prompt Claude", "type": "main", "index": 0 }]] },
+    "Histórico Conversa":  { "main": [[{ "node": "Montar Prompt Claude", "type": "main", "index": 0 }]] },
+    "Montar Prompt Claude":{ "main": [[{ "node": "OpenRouter LLM", "type": "main", "index": 0 }]] },
+    "OpenRouter LLM":          { "main": [[{ "node": "Parsear JSON LLM", "type": "main", "index": 0 }]] },
+    "Parsear JSON LLM": {
+      "main": [[
+        { "node": "Enviar WhatsApp", "type": "main", "index": 0 },
+        { "node": "Salvar Mensagem Enviada", "type": "main", "index": 0 },
+        { "node": "Atualizar Lead", "type": "main", "index": 0 },
+        { "node": "Iterar Ações", "type": "main", "index": 0 }
+      ]]
+    },
+    "Iterar Ações":        { "main": [[{ "node": "Switch Tipo Ação", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "versionId": "genesis-v1",
+  "meta": { "templateCredsSetupCompleted": false },
+  "tags": ["genesis", "recepcionista"]
+}

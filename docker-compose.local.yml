@@ -1,0 +1,145 @@
+# ============================================
+# GENESIS AI — Stack local em portas alternativas
+# (a instância antiga em ~/Documents ocupa as portas padrão)
+# Uso: docker compose -f docker-compose.local.yml --project-name genesis-new up -d
+# ============================================
+#
+# Portas:
+#   Postgres   5532
+#   Redis      6479
+#   API        3100
+#   Dashboard  8090
+#   n8n        5778
+# ============================================
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: genesis-new-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5532:5432"
+    volumes:
+      - postgres_new_data:/var/lib/postgresql/data
+      - ./api/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./api/db/migrations/002_segmento_medicos.sql:/docker-entrypoint-initdb.d/02-segmento-medicos.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - genesis-new-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: genesis-new-redis
+    restart: unless-stopped
+    command: redis-server --save 60 1 --loglevel warning
+    ports:
+      - "6479:6379"
+    volumes:
+      - redis_new_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - genesis-new-net
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: genesis-new-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 3000
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
+      LLM_MODEL_PRINCIPAL: ${LLM_MODEL_PRINCIPAL:-deepseek/deepseek-v4-pro}
+      LLM_MODEL_FALLBACK: ${LLM_MODEL_FALLBACK:-deepseek/deepseek-v4-flash}
+      META_WHATSAPP_TOKEN: ${META_WHATSAPP_TOKEN:-}
+      META_WHATSAPP_PHONE_ID: ${META_WHATSAPP_PHONE_ID:-}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-dev_token_local}
+      META_APP_SECRET: ${META_APP_SECRET:-dev_secret_local}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: 7d
+      LOG_LEVEL: info
+      N8N_HOST: n8n
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+    ports:
+      - "3100:3000"
+    volumes:
+      - ./prompts:/prompts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - genesis-new-net
+
+  dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: genesis-new-dashboard
+    restart: unless-stopped
+    ports:
+      - "8090:80"
+    networks:
+      - genesis-new-net
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: genesis-new-n8n
+    restart: unless-stopped
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5778
+      WEBHOOK_URL: http://localhost:5778
+      N8N_BASIC_AUTH_ACTIVE: "true"
+      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER:-admin}
+      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD:-admin}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY}
+    ports:
+      - "5778:5678"
+    volumes:
+      - n8n_new_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - genesis-new-net
+
+volumes:
+  postgres_new_data:
+  redis_new_data:
+  n8n_new_data:
+
+networks:
+  genesis-new-net:
+    driver: bridge

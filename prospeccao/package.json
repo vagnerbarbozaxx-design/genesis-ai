@@ -1,0 +1,18 @@
+{
+  "name": "genesis-prospeccao",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "maps":       "node apify-google-maps.js",
+    "instagram":  "node enriquece-instagram.js",
+    "qualificar": "node qualifica-claude.js",
+    "outreach":   "node gera-outreach.js",
+    "pipeline":   "node apify-google-maps.js && node enriquece-instagram.js && node qualifica-claude.js && node gera-outreach.js"
+  },
+  "dependencies": {
+    "apify-client": "^2.10.0",
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5",
+    "p-limit": "^6.1.0"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "name": "Genesis - Follow-up Confirmação 24h",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 18 * * *" }] }
+      },
+      "id": "diario_18h",
+      "name": "Diário 18h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT a.id, a.lead_id, a.clinica_id, a.procedimento, a.data_hora, a.profissional, l.nome AS lead_nome, l.telefone, c.whatsapp_phone_id, c.nome AS clinica_nome FROM agendamentos a JOIN leads l ON l.id = a.lead_id JOIN clinicas c ON c.id = a.clinica_id WHERE a.status = 'agendado' AND a.data_hora >= NOW() + INTERVAL '23 hours' AND a.data_hora <= NOW() + INTERVAL '25 hours'"
+      },
+      "id": "buscar_agendamentos",
+      "name": "Buscar Agendamentos 24h",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Para cada agendamento, monta a mensagem de confirmação\nreturn items.map(i => {\n  const a = i.json;\n  const data = new Date(a.data_hora);\n  const dia = data.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });\n  const hora = data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });\n  return { json: {\n    ...a,\n    mensagem: `Oi ${(a.lead_nome || '').split(' ')[0] || ''}! Aqui é da ${a.clinica_nome} 💛 Passando pra confirmar seu agendamento de ${a.procedimento} ${dia} às ${hora} com ${a.profissional || 'a equipe'}. Tá tudo certo pra você?`\n  }};\n});"
+      },
+      "id": "montar_mensagem",
+      "name": "Montar Mensagem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{$json.whatsapp_phone_id}}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{$env.META_WHATSAPP_TOKEN}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": {{ JSON.stringify($json.telefone.replace('+','')) }},\n  \"type\": \"text\",\n  \"text\": { \"body\": {{ JSON.stringify($json.mensagem) }} }\n}",
+        "options": {}
+      },
+      "id": "enviar_confirmacao",
+      "name": "Enviar Confirmação",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversas (lead_id, clinica_id, canal, direcao, conteudo, enviado_por) VALUES ($1, $2, 'whatsapp', 'enviada', $3, 'agente')",
+        "options": { "queryReplacement": "={{$json.lead_id}},{{$json.clinica_id}},{{$json.mensagem}}" }
+      },
+      "id": "registrar_envio",
+      "name": "Registrar Envio",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1120, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    }
+  ],
+  "connections": {
+    "Diário 18h":              { "main": [[{ "node": "Buscar Agendamentos 24h", "type": "main", "index": 0 }]] },
+    "Buscar Agendamentos 24h": { "main": [[{ "node": "Montar Mensagem", "type": "main", "index": 0 }]] },
+    "Montar Mensagem":         { "main": [[{ "node": "Enviar Confirmação", "type": "main", "index": 0 }]] },
+    "Enviar Confirmação":      { "main": [[{ "node": "Registrar Envio", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "tags": ["genesis", "followup"]
+}

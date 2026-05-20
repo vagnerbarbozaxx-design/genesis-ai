@@ -1,0 +1,78 @@
+{
+  "name": "Genesis - Reativação Lead Frio (7/15/30d)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 10 * * *" }] }
+      },
+      "id": "diario_10h",
+      "name": "Diário 10h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT l.id AS lead_id, l.clinica_id, l.nome, l.telefone, l.procedimento_interesse, c.whatsapp_phone_id, c.nome AS clinica_nome, c.nome_recepcionista, EXTRACT(DAY FROM NOW() - l.ultimo_contato)::int AS dias_inativo FROM leads l JOIN clinicas c ON c.id = l.clinica_id WHERE l.estado IN ('novo','qualificado') AND l.score_intencao >= 40 AND l.telefone IS NOT NULL AND (DATE(l.ultimo_contato) = CURRENT_DATE - INTERVAL '7 days' OR DATE(l.ultimo_contato) = CURRENT_DATE - INTERVAL '15 days' OR DATE(l.ultimo_contato) = CURRENT_DATE - INTERVAL '30 days') AND NOT EXISTS (SELECT 1 FROM conversas co WHERE co.lead_id = l.id AND co.direcao = 'enviada' AND co.metadados->>'tipo' = 'reativacao' AND co.criado_em >= NOW() - INTERVAL '5 days')"
+      },
+      "id": "buscar_leads_frios",
+      "name": "Buscar Leads Frios",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(i => {\n  const l = i.json;\n  const nome = (l.nome || '').split(' ')[0];\n  const proc = l.procedimento_interesse || 'avaliação';\n  let mensagem;\n  if (l.dias_inativo === 7) {\n    mensagem = `Oi ${nome || ''}! Aqui é a ${l.nome_recepcionista || 'Sofia'} da ${l.clinica_nome}. Voltei pra te dar o boa-tarde 💛 Ainda tem interesse em ${proc}? Posso ver uns horários aqui pra você?`;\n  } else if (l.dias_inativo === 15) {\n    mensagem = `${nome || ''}, lembrei de você por aqui! A gente abriu novos horários essa semana pra ${proc}. Quer que eu reserve um?`;\n  } else {\n    mensagem = `Oi ${nome || ''}! Faz um tempinho que a gente conversou. Se ainda tiver curiosidade sobre ${proc}, posso te mostrar algumas novidades. Quer dar uma olhada?`;\n  }\n  return { json: { ...l, mensagem } };\n});"
+      },
+      "id": "montar_mensagem",
+      "name": "Montar Mensagem Reativação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{$json.whatsapp_phone_id}}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Authorization", "value": "=Bearer {{$env.META_WHATSAPP_TOKEN}}" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": {{ JSON.stringify($json.telefone.replace('+','')) }},\n  \"type\": \"template\",\n  \"template\": { \"name\": \"reativacao_lead\", \"language\": { \"code\": \"pt_BR\" },\n    \"components\": [{ \"type\": \"body\", \"parameters\": [{ \"type\": \"text\", \"text\": {{ JSON.stringify($json.mensagem) }} }] }]\n  }\n}",
+        "options": {}
+      },
+      "id": "enviar_template",
+      "name": "Enviar Template",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversas (lead_id, clinica_id, canal, direcao, conteudo, metadados, enviado_por) VALUES ($1, $2, 'whatsapp', 'enviada', $3, $4, 'agente')",
+        "options": { "queryReplacement": "={{$json.lead_id}},{{$json.clinica_id}},{{$json.mensagem}},{\"tipo\":\"reativacao\"}" }
+      },
+      "id": "salvar",
+      "name": "Salvar no CRM",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1120, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    }
+  ],
+  "connections": {
+    "Diário 10h":               { "main": [[{ "node": "Buscar Leads Frios", "type": "main", "index": 0 }]] },
+    "Buscar Leads Frios":       { "main": [[{ "node": "Montar Mensagem Reativação", "type": "main", "index": 0 }]] },
+    "Montar Mensagem Reativação":{"main": [[{ "node": "Enviar Template", "type": "main", "index": 0 }]] },
+    "Enviar Template":          { "main": [[{ "node": "Salvar no CRM", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "tags": ["genesis", "reativacao"]
+}

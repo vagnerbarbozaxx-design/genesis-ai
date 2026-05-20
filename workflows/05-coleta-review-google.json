@@ -1,0 +1,78 @@
+{
+  "name": "Genesis - Coleta de Review Google (pós-procedimento)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 11 * * *" }] }
+      },
+      "id": "diario_11h",
+      "name": "Diário 11h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT a.id AS agendamento_id, a.lead_id, a.clinica_id, a.procedimento, l.nome AS lead_nome, l.telefone, c.whatsapp_phone_id, c.nome AS clinica_nome, c.prompt_overrides->>'link_google_reviews' AS link_google FROM agendamentos a JOIN leads l ON l.id = a.lead_id JOIN clinicas c ON c.id = a.clinica_id WHERE a.status = 'realizado' AND a.realizado_em >= NOW() - INTERVAL '49 hours' AND a.realizado_em <= NOW() - INTERVAL '47 hours' AND NOT EXISTS (SELECT 1 FROM conversas co WHERE co.lead_id = l.id AND co.metadados->>'tipo' = 'pedido_review')"
+      },
+      "id": "buscar_realizados",
+      "name": "Buscar Realizados 48h",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [460, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "return items.map(i => {\n  const r = i.json;\n  const nome = (r.lead_nome || '').split(' ')[0];\n  const link = r.link_google || 'https://g.page/r/SEU-LINK/review';\n  const mensagem = `Oi ${nome || ''}! Aqui é da ${r.clinica_nome} 💛 Esperamos que esteja tudo certo após o seu ${r.procedimento}! Se você ficou satisfeit@, ajudaria muito se deixasse uma avaliação rapidinha aqui: ${link} . Obrigada pela confiança!`;\n  return { json: { ...r, mensagem } };\n});"
+      },
+      "id": "montar_pedido_review",
+      "name": "Montar Pedido Review",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{$json.whatsapp_phone_id}}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Authorization", "value": "=Bearer {{$env.META_WHATSAPP_TOKEN}}" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": {{ JSON.stringify($json.telefone.replace('+','')) }},\n  \"type\": \"text\",\n  \"text\": { \"body\": {{ JSON.stringify($json.mensagem) }}, \"preview_url\": true }\n}",
+        "options": {}
+      },
+      "id": "enviar_pedido",
+      "name": "Enviar Pedido",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversas (lead_id, clinica_id, canal, direcao, conteudo, metadados, enviado_por) VALUES ($1, $2, 'whatsapp', 'enviada', $3, $4, 'agente')",
+        "options": { "queryReplacement": "={{$json.lead_id}},{{$json.clinica_id}},{{$json.mensagem}},{\"tipo\":\"pedido_review\"}" }
+      },
+      "id": "salvar",
+      "name": "Salvar Envio",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1120, 300],
+      "credentials": { "postgres": { "id": "postgres-genesis", "name": "Postgres Genesis" } }
+    }
+  ],
+  "connections": {
+    "Diário 11h":          { "main": [[{ "node": "Buscar Realizados 48h", "type": "main", "index": 0 }]] },
+    "Buscar Realizados 48h":{ "main": [[{ "node": "Montar Pedido Review", "type": "main", "index": 0 }]] },
+    "Montar Pedido Review":{ "main": [[{ "node": "Enviar Pedido", "type": "main", "index": 0 }]] },
+    "Enviar Pedido":       { "main": [[{ "node": "Salvar Envio", "type": "main", "index": 0 }]] }
+  },
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "tags": ["genesis", "review"]
+}

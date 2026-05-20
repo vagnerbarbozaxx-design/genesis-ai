@@ -1,0 +1,31 @@
+{
+  "estetica": [
+    "clinica estetica",
+    "harmonizacao facial",
+    "botox",
+    "preenchimento facial",
+    "estetica avancada"
+  ],
+  "odontologia": [
+    "odontologia estetica",
+    "lentes de contato dental",
+    "clareamento dental",
+    "implantes dentarios"
+  ],
+  "dermatologia": [
+    "dermatologista particular",
+    "clinica dermatologica",
+    "dermatologia estetica"
+  ],
+  "medicina": [
+    "consultorio medico particular",
+    "clinica medica particular",
+    "cardiologista particular",
+    "ginecologista particular",
+    "endocrinologista particular",
+    "ortopedista particular",
+    "oftalmologista particular",
+    "pediatra particular",
+    "psiquiatra particular"
+  ]
+}
